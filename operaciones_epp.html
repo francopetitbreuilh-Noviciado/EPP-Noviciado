@@ -132,9 +132,9 @@ footer{text-align:center;padding:32px 0 0;font-size:11px;color:var(--text3)}
           <button class="qty-btn" onclick="ajustarQty(1)">+</button>
         </div>
       </div>
-      <div class="form-group"><label>Nombre del responsable *</label><input type="text" id="responsable" placeholder="Tu nombre completo"></div>
+      <div class="form-group"><label id="resp-label">Nombre del responsable *</label><select id="responsable-sel" style="display:none" onchange="alElegirPersona()"></select><input type="text" id="responsable" placeholder="Tu nombre completo"></div>
       <div class="form-group"><label>Área / Turno</label>
-        <select id="area"><option value="">Seleccionar…</option><option>Beiersdorf</option><option>Tesa</option><option>Diageo</option><option>Vas BDF</option><option>Vas Diageo</option><option>Pedidos Ya - turno central</option><option>Pedidos Ya - turno noche</option><option>Calidad</option><option>GDS</option></select>
+        <select id="area"><option value="">Seleccionar…</option></select>
       </div>
       <div class="form-group"><label>Observación (opcional)</label><input type="text" id="obs-retiro" placeholder="Ej: Turno noche, andén 3…"></div>
     </div>
@@ -177,6 +177,63 @@ let inventario = {};
 let activeKey = null;
 
 const CAT_COLORS = {'Cabeza':'cat-cabeza','Ojos y cara':'cat-ojos','Respiratorio':'cat-resp','Manos':'cat-manos','Pies':'cat-pies','Cuerpo':'cat-cuerpo','Caídas':'cat-caidas','Auditivo':'cat-auditivo'};
+
+// ===== ÁREAS Y PERSONAS AUTORIZADAS (desde el panel Admin) =====
+const BASE = '';
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+let personasActivas = [];
+const usarLista = () => personasActivas.length > 0;
+
+onValue(ref(db, BASE + 'areas'), snap => {
+  const areas = Object.values(snap.val() || {}).sort((a, b) => String(a).localeCompare(String(b), 'es'));
+  const select = document.getElementById('area');
+  const current = select.value;
+  select.innerHTML = '<option value="">Seleccionar…</option>';
+  areas.forEach(a => { const o = document.createElement('option'); o.value = a; o.textContent = a; select.appendChild(o); });
+  if (current) select.value = current;
+});
+
+onValue(ref(db, BASE + 'personas'), snap => {
+  personasActivas = Object.entries(snap.val() || {})
+    .map(([k, v]) => ({ ...v, _k: k }))
+    .filter(p => p.activo !== false && p.nombre)
+    .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
+  renderResponsables();
+});
+
+function renderResponsables() {
+  const sel = document.getElementById('responsable-sel'), inp = document.getElementById('responsable');
+  const lista = usarLista();
+  sel.style.display = lista ? '' : 'none';
+  inp.style.display = lista ? 'none' : '';
+  document.getElementById('resp-label').textContent = lista ? 'Persona que retira *' : 'Nombre del responsable *';
+  const cur = sel.value;
+  sel.innerHTML = '';
+  const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Seleccionar persona…'; sel.appendChild(ph);
+  const grupos = {};
+  personasActivas.forEach(p => { (grupos[p.area || 'Sin área'] = grupos[p.area || 'Sin área'] || []).push(p); });
+  Object.keys(grupos).sort((a, b) => a === 'Sin área' ? 1 : b === 'Sin área' ? -1 : a.localeCompare(b, 'es')).forEach(g => {
+    const og = document.createElement('optgroup'); og.label = g;
+    grupos[g].forEach(p => { const o = document.createElement('option'); o.value = p._k; o.textContent = p.nombre + (p.rut ? ` (${p.rut})` : ''); og.appendChild(o); });
+    sel.appendChild(og);
+  });
+  if (cur && personasActivas.some(p => p._k === cur)) sel.value = cur;
+}
+
+window.alElegirPersona = () => {
+  const p = personasActivas.find(x => x._k === document.getElementById('responsable-sel').value);
+  const area = document.getElementById('area');
+  if (p && p.area && [...area.options].some(o => o.value === p.area)) area.value = p.area;
+};
+
+function leerResponsable() {
+  if (usarLista()) {
+    const p = personasActivas.find(x => x._k === document.getElementById('responsable-sel').value);
+    return p ? { responsable: p.nombre, rut: p.rut || '' } : { responsable: '', rut: '' };
+  }
+  return { responsable: document.getElementById('responsable').value.trim(), rut: '' };
+}
+
 
 onValue(ref(db,'inventario'), snap => {
   document.getElementById('loading').style.display='none';
@@ -221,8 +278,8 @@ window.renderLista = () => {
     return`<div class="epp-card">
       <div class="cat-dot ${cc}"></div>
       <div class="epp-info">
-        <div class="epp-name">${item.nombre}<span class="badge-mini ${bMap[st]}">${lMap[st]}</span></div>
-        <div class="epp-meta">${item.cat||''}${item.norma?' · '+item.norma:''}</div>
+        <div class="epp-name">${esc(item.nombre)}<span class="badge-mini ${bMap[st]}">${lMap[st]}</span></div>
+        <div class="epp-meta">${esc(item.cat||'')}${item.norma?' · '+esc(item.norma):''}</div>
       </div>
       <div class="epp-stock"><div class="stock-num" style="${sc}">${item.stock}</div><div class="stock-label">disponible</div></div>
       <button class="btn-retirar" onclick="abrirModal('${item._k}')" ${dis}>Retirar</button>
@@ -238,11 +295,11 @@ window.abrirModal = (k) => {
   document.getElementById('modal-min-val').textContent=item.min;
   document.getElementById('qty').value=1;
   document.getElementById('qty').max=item.stock;
-  document.getElementById('responsable').value='';
+  document.getElementById('responsable').value='';document.getElementById('responsable-sel').value='';
   document.getElementById('area').value='';
   document.getElementById('obs-retiro').value='';
   document.getElementById('modal').classList.add('open');
-  setTimeout(()=>document.getElementById('responsable').focus(),50);
+  setTimeout(()=>document.getElementById(usarLista()?'responsable-sel':'responsable').focus(),50);
 };
 window.closeModal = () => { document.getElementById('modal').classList.remove('open'); activeKey=null; };
 window.ajustarQty = (d) => {
@@ -253,16 +310,16 @@ window.ajustarQty = (d) => {
 window.confirmarRetiro = async () => {
   if(!activeKey)return;
   const cantidad=parseInt(document.getElementById('qty').value)||0;
-  const responsable=document.getElementById('responsable').value.trim();
+  const {responsable, rut}=leerResponsable();
   const area=document.getElementById('area').value;
   const obs=document.getElementById('obs-retiro').value.trim();
-  if(!responsable){alert('El nombre del responsable es obligatorio.');return;}
+  if(!responsable){alert(usarLista()?'Selecciona a la persona que retira el EPP.':'El nombre del responsable es obligatorio.');return;}
   if(cantidad<1){alert('La cantidad debe ser al menos 1.');return;}
   const item=inventario[activeKey];
   if(cantidad>item.stock){alert(`Solo hay ${item.stock} unidades disponibles.`);return;}
   const nuevoStock=item.stock-cantidad;
   await update(ref(db,`inventario/${activeKey}`),{stock:nuevoStock});
-  await push(ref(db,'retiros'),{fecha:new Date().toLocaleString('es-CL',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),epp:item.nombre,cantidad,responsable,area,obs,ts:Date.now()});
+  await push(ref(db,'retiros'),{fecha:new Date().toLocaleString('es-CL',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),epp:item.nombre,cantidad,responsable,rut,area,obs,ts:Date.now()});
   closeModal();
   document.getElementById('success-msg').textContent=`${responsable} retiró ${cantidad} unidad${cantidad>1?'es':''} de "${item.nombre}". Stock restante: ${nuevoStock}.`;
   document.getElementById('success-overlay').classList.add('open');

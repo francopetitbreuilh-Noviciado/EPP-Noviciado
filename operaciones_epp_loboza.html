@@ -133,7 +133,7 @@ footer{text-align:center;padding:32px 0 0;font-size:11px;color:var(--text3)}
         </div>
       </div>
       <div class="form-group"><label id="resp-label">Nombre del responsable *</label><select id="responsable-sel" style="display:none" onchange="alElegirPersona()"></select><input type="text" id="responsable" placeholder="Tu nombre completo"></div>
-      <div class="form-group"><label>Área</label><select id="area"><option value="">Seleccionar…</option></select></div>
+      <div class="form-group"><label>Área</label><select id="area"><option value="">Seleccionar…</option></select><div id="area-hint" style="font-size:12px;color:var(--text3);margin-top:2px"></div></div>
       <div class="form-group"><label>Observación (opcional)</label><input type="text" id="obs-retiro" placeholder="Notas adicionales…"></div>
     </div>
     <div class="modal-footer">
@@ -180,6 +180,7 @@ const CAT_COLORS = {'Cabeza':'cat-cabeza','Ojos y cara':'cat-ojos','Respiratorio
 // ===== ÁREAS Y PERSONAS AUTORIZADAS (desde el panel Admin) =====
 const BASE = 'loboza/';
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+const areasDe = p => { const a = p && p.areas; if (Array.isArray(a)) return a.filter(Boolean); if (a && typeof a === 'object') return Object.values(a).filter(Boolean); return p && p.area ? [p.area] : []; };
 let personasActivas = [];
 const usarLista = () => personasActivas.length > 0;
 
@@ -190,6 +191,7 @@ onValue(ref(db, BASE + 'areas'), snap => {
   select.innerHTML = '<option value="">Seleccionar…</option>';
   areas.forEach(a => { const o = document.createElement('option'); o.value = a; o.textContent = a; select.appendChild(o); });
   if (current) select.value = current;
+  if (window.alElegirPersona) window.alElegirPersona(true);
 });
 
 onValue(ref(db, BASE + 'personas'), snap => {
@@ -210,7 +212,7 @@ function renderResponsables() {
   sel.innerHTML = '';
   const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Seleccionar persona…'; sel.appendChild(ph);
   const grupos = {};
-  personasActivas.forEach(p => { (grupos[p.area || 'Sin área'] = grupos[p.area || 'Sin área'] || []).push(p); });
+  personasActivas.forEach(p => { const as = areasDe(p); (as.length ? as : ['Sin área']).forEach(g => { (grupos[g] = grupos[g] || []).push(p); }); });
   Object.keys(grupos).sort((a, b) => a === 'Sin área' ? 1 : b === 'Sin área' ? -1 : a.localeCompare(b, 'es')).forEach(g => {
     const og = document.createElement('optgroup'); og.label = g;
     grupos[g].forEach(p => { const o = document.createElement('option'); o.value = p._k; o.textContent = p.nombre + (p.rut ? ` (${p.rut})` : ''); og.appendChild(o); });
@@ -219,10 +221,18 @@ function renderResponsables() {
   if (cur && personasActivas.some(p => p._k === cur)) sel.value = cur;
 }
 
-window.alElegirPersona = () => {
-  const p = personasActivas.find(x => x._k === document.getElementById('responsable-sel').value);
+const personaElegida = () => personasActivas.find(x => x._k === document.getElementById('responsable-sel').value);
+window.alElegirPersona = (soloRefrescar) => {
+  const p = usarLista() ? personaElegida() : null;
+  const pa = p ? areasDe(p) : [];
   const area = document.getElementById('area');
-  if (p && p.area && [...area.options].some(o => o.value === p.area)) area.value = p.area;
+  // Si la persona tiene áreas asignadas, solo se habilitan esas
+  [...area.options].forEach(o => { o.disabled = !!(o.value && pa.length && !pa.includes(o.value)); });
+  if (soloRefrescar === true) return;
+  if (pa.length === 1 && [...area.options].some(o => o.value === pa[0])) area.value = pa[0];
+  else if (pa.length > 1 && !pa.includes(area.value)) area.value = '';
+  const h = document.getElementById('area-hint');
+  if (h) h.textContent = pa.length > 1 ? `Retira para ${pa.length} áreas: elige para cuál es este retiro.` : '';
 };
 
 function leerResponsable() {
@@ -290,7 +300,7 @@ window.abrirModal = k => {
   document.getElementById('modal-stock-val').textContent=item.stock;
   document.getElementById('modal-min-val').textContent=item.min;
   document.getElementById('qty').value=1;document.getElementById('qty').max=item.stock;
-  document.getElementById('responsable').value='';document.getElementById('responsable-sel').value='';
+  document.getElementById('responsable').value='';document.getElementById('responsable-sel').value='';alElegirPersona();
   document.getElementById('area').value='';
   document.getElementById('obs-retiro').value='';
   document.getElementById('modal').classList.add('open');
@@ -308,6 +318,7 @@ window.confirmarRetiro = async () => {
   const area=document.getElementById('area').value;
   const obs=document.getElementById('obs-retiro').value.trim();
   if(!responsable){alert(usarLista()?'Selecciona a la persona que retira el EPP.':'El nombre del responsable es obligatorio.');return;}
+  if(usarLista()&&!area&&areasDe(personaElegida()).length>1){alert('Esta persona retira para varias áreas: elige el área de este retiro.');return;}
   if(cantidad<1){alert('La cantidad debe ser al menos 1.');return;}
   const item=inventario[activeKey];
   if(cantidad>item.stock){alert(`Solo hay ${item.stock} unidades disponibles.`);return;}

@@ -134,6 +134,14 @@ textarea.pp-inp{resize:vertical}
 .pp-details{margin-top:10px;font-size:13px}
 .pp-details summary{cursor:pointer;color:var(--blue);font-weight:500}
 .settings-card.pp-wide{max-width:900px}
+.pp-multi{position:relative}
+.pp-multi summary{list-style:none;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:26px}
+.pp-multi summary::-webkit-details-marker{display:none}
+.pp-multi summary::after{content:'\25BE';position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--text3)}
+.pp-multi-panel{position:absolute;z-index:30;top:calc(100% + 4px);left:0;min-width:100%;max-height:240px;overflow:auto;background:var(--surface);border:.5px solid var(--border2);border-radius:var(--radius);box-shadow:0 6px 20px rgba(0,0,0,.12);padding:6px}
+.pp-multi-panel label{display:flex;align-items:center;gap:8px;padding:6px 8px;font-size:13px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.pp-multi-panel label:hover{background:var(--surface2)}
+.pp-badges{display:flex;flex-wrap:wrap;gap:4px}
 .btn-xs{padding:5px 10px;font-size:12px}
 .pp-tools .pp-inp{width:auto}
 @media(max-width:720px){.pp-grid{grid-template-columns:1fr 1fr}.pp-head{display:none}}
@@ -271,13 +279,13 @@ textarea.pp-inp{resize:vertical}
       <div class="pp-grid pp-form">
         <input type="text" id="np-nombre" class="pp-inp" placeholder="Nombre completo *" onkeydown="if(event.key==='Enter')agregarPersona()">
         <input type="text" id="np-rut" class="pp-inp" placeholder="RUT (opcional)" onkeydown="if(event.key==='Enter')agregarPersona()">
-        <select id="np-area" class="pp-inp"></select>
+        <div id="np-area-box"></div>
         <button class="btn btn-primary" onclick="agregarPersona()">Agregar persona</button>
       </div>
       <details class="pp-details">
         <summary>Carga masiva (pegar listado)</summary>
-        <p class="pp-muted" style="margin:8px 0">Una persona por línea, con el formato <strong>Nombre ; RUT ; Área</strong>. También puedes copiar tres columnas desde Excel y pegarlas aquí. El RUT y el área son opcionales; el área debe existir en la lista de áreas.</p>
-        <textarea id="pp-masiva" class="pp-inp" rows="5" placeholder="Juan Pérez González ; 12.345.678-5 ; Diageo&#10;María Soto Rojas ; ; Tesa"></textarea>
+        <p class="pp-muted" style="margin:8px 0">Una persona por línea, con el formato <strong>Nombre ; RUT ; Áreas</strong>. También puedes copiar tres columnas desde Excel y pegarlas aquí. Si una persona retira para varias áreas, sepáralas con coma. El RUT y las áreas son opcionales; las áreas deben existir en la lista de áreas.</p>
+        <textarea id="pp-masiva" class="pp-inp" rows="5" placeholder="Juan Pérez González ; 12.345.678-5 ; Diageo, Vas Diageo&#10;María Soto Rojas ; ; Tesa"></textarea>
         <div style="margin-top:8px"><button class="btn btn-primary" onclick="cargaMasiva()">Cargar listado</button></div>
       </details>
       <div class="pp-tools" style="display:flex;gap:8px;margin:14px 0 10px;flex-wrap:wrap">
@@ -285,7 +293,7 @@ textarea.pp-inp{resize:vertical}
         <select id="pp-filtro-area" class="pp-inp" style="min-width:170px" onchange="renderPersonas()"><option value="">Todas las áreas</option></select>
         <button class="btn" onclick="exportarPersonas()">Exportar listado</button>
       </div>
-      <div class="pp-grid pp-head"><span>Persona</span><span>Área</span><span>Estado</span><span></span></div>
+      <div class="pp-grid pp-head"><span>Persona</span><span>Áreas</span><span>Estado</span><span></span></div>
       <div id="personas-list" style="display:flex;flex-direction:column;gap:6px"></div>
     </div>
   </div>
@@ -649,7 +657,8 @@ onValue(ref(db, BASE + 'areas'), async snap => {
 });
 
 function areasOrdenadas() { return Object.entries(areasData).sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'es')); }
-function personasEnArea(nombre) { return Object.entries(personasData).filter(([, p]) => norm(p.area) === norm(nombre)); }
+const areasDe = p => { const a = p && p.areas; if (Array.isArray(a)) return a.filter(Boolean); if (a && typeof a === 'object') return Object.values(a).filter(Boolean); return p && p.area ? [p.area] : []; };
+function personasEnArea(nombre) { return Object.entries(personasData).filter(([, p]) => areasDe(p).some(a => norm(a) === norm(nombre))); }
 
 function renderAreas() {
   const list = document.getElementById('areas-list'), empty = document.getElementById('areas-empty');
@@ -693,17 +702,17 @@ window.guardarArea = async k => {
   editArea = null;
   if (nuevo === anterior) { renderAreas(); return; }
   const cambios = { ['areas/' + k]: nuevo };
-  personasEnArea(anterior).forEach(([pk]) => { cambios[`personas/${pk}/area`] = nuevo; });
+  personasEnArea(anterior).forEach(([pk, p]) => { cambios[`personas/${pk}/areas`] = areasDe(p).map(a => norm(a) === norm(anterior) ? nuevo : a); cambios[`personas/${pk}/area`] = null; });
   await update(baseRef(), cambios);
   toast('Área actualizada', `${anterior} → ${nuevo}`, 'ok');
 };
 window.eliminarArea = async k => {
   const nombre = areasData[k]; const asignadas = personasEnArea(nombre);
   let msg = `¿Eliminar el área "${nombre}"?\nLos retiros ya registrados mantienen el nombre del área.`;
-  if (asignadas.length) msg += `\n${asignadas.length} persona(s) de esta área quedarán sin área asignada.`;
+  if (asignadas.length) msg += `\n${asignadas.length} persona(s) dejarán de tener asignada esta área.`;
   if (!confirm(msg)) return;
   const cambios = { ['areas/' + k]: null };
-  asignadas.forEach(([pk]) => { cambios[`personas/${pk}/area`] = ''; });
+  asignadas.forEach(([pk, p]) => { cambios[`personas/${pk}/areas`] = areasDe(p).filter(a => norm(a) !== norm(nombre)); cambios[`personas/${pk}/area`] = null; });
   await update(baseRef(), cambios);
   toast('Área eliminada', nombre, 'info');
 };
@@ -711,13 +720,10 @@ window.eliminarArea = async k => {
 // --- PERSONAS AUTORIZADAS ---
 onValue(ref(db, BASE + 'personas'), snap => { personasData = snap.val() || {}; renderPersonas(); renderAreas(); });
 
-function opcionesArea(sel) {
-  return '<option value="">Sin área</option>' + areasOrdenadas()
-    .map(([, v]) => `<option value="${esc(v)}" ${norm(v) === norm(sel) ? 'selected' : ''}>${esc(v)}</option>`).join('');
-}
 function llenarSelectAreas() {
-  const s = document.getElementById('np-area'); if (!s) return;
-  const cur = s.value; s.innerHTML = opcionesArea(cur);
+  const box = document.getElementById('np-area-box'); if (!box) return;
+  const cur = document.getElementById('np-area') ? leerChecks('np-area') : [];
+  box.innerHTML = checksArea('np-area', cur);
   const f = document.getElementById('pp-filtro-area'); if (!f) return;
   const fc = f.value;
   f.innerHTML = '<option value="">Todas las áreas</option><option value="__sin">Sin área</option>' +
@@ -741,7 +747,7 @@ function renderPersonas() {
     : '<span class="pp-pill off">Sin lista</span> Mientras no haya personas activas, Operaciones acepta cualquier nombre escrito.';
   const filas = todas
     .filter(([, p]) => !q || norm(p.nombre).includes(q) || limpiarRut(p.rut).includes(limpiarRut(q)))
-    .filter(([, p]) => !fa || (fa === '__sin' ? !p.area : norm(p.area) === norm(fa)))
+    .filter(([, p]) => !fa || (fa === '__sin' ? !areasDe(p).length : areasDe(p).some(a => norm(a) === norm(fa))))
     .sort((a, b) => String(a[1].nombre).localeCompare(String(b[1].nombre), 'es'));
   if (!filas.length) {
     list.innerHTML = `<p class="pp-muted" style="padding:10px 2px">${todas.length ? 'Ninguna persona coincide con el filtro.' : 'Aún no hay personas registradas.'}</p>`;
@@ -753,7 +759,7 @@ function renderPersonas() {
       <div class="pp-row editing pp-grid">
         <input class="pp-inp" id="ep-nombre" value="${esc(p.nombre)}" placeholder="Nombre completo">
         <input class="pp-inp" id="ep-rut" value="${esc(p.rut || '')}" placeholder="RUT (opcional)">
-        <select class="pp-inp" id="ep-area">${opcionesArea(p.area)}</select>
+        ${checksArea('ep-area', areasDe(p))}
         <div style="display:flex;gap:6px">
           <button class="btn btn-primary btn-xs" onclick="guardarPersona('${k}')">Guardar</button>
           <button class="btn btn-xs" onclick="cancelarPersona()">Cancelar</button>
@@ -762,7 +768,7 @@ function renderPersonas() {
     return `
       <div class="pp-row pp-grid${activo ? '' : ' inactive'}">
         <div><div style="font-size:13px;font-weight:500">${esc(p.nombre)}</div>${p.rut ? `<div class="pp-muted">${esc(p.rut)}</div>` : ''}</div>
-        <div>${p.area ? `<span class="badge badge-cat">${esc(p.area)}</span>` : '<span class="pp-muted">Sin área</span>'}</div>
+        <div class="pp-badges">${areasDe(p).length ? areasDe(p).map(a => `<span class="badge badge-cat">${esc(a)}</span>`).join('') : '<span class="pp-muted">Sin área</span>'}</div>
         <div><button class="pp-pill ${activo ? 'on' : 'off'} pp-toggle" onclick="togglePersona('${k}')" title="Clic para ${activo ? 'desactivar' : 'activar'}">${activo ? 'Activo' : 'Inactivo'}</button></div>
         <div style="display:flex;gap:2px;justify-content:flex-end">
           <button class="icon-btn" onclick="editarPersona('${k}')" title="Editar">${ICON_EDIT}</button>
@@ -788,8 +794,8 @@ window.agregarPersona = async () => {
   const nombre = document.getElementById('np-nombre').value.trim().replace(/\s+/g, ' ');
   const rut = validarPersona(nombre, document.getElementById('np-rut').value, null);
   if (rut === null) return;
-  const area = document.getElementById('np-area').value;
-  await push(ref(db, BASE + 'personas'), { nombre, rut, area, activo: true, creado: Date.now() });
+  const areas = leerChecks('np-area');
+  await push(ref(db, BASE + 'personas'), { nombre, rut, areas, activo: true, creado: Date.now() });
   document.getElementById('np-nombre').value = ''; document.getElementById('np-rut').value = '';
   document.getElementById('np-nombre').focus();
   toast('Persona agregada', nombre, 'ok');
@@ -800,9 +806,9 @@ window.guardarPersona = async k => {
   const nombre = document.getElementById('ep-nombre').value.trim().replace(/\s+/g, ' ');
   const rut = validarPersona(nombre, document.getElementById('ep-rut').value, k);
   if (rut === null) return;
-  const area = document.getElementById('ep-area').value;
+  const areas = leerChecks('ep-area');
   editPersona = null;
-  await update(ref(db, `${BASE}personas/${k}`), { nombre, rut, area });
+  await update(ref(db, `${BASE}personas/${k}`), { nombre, rut, areas, area: null });
   toast('Persona actualizada', nombre, 'ok');
 };
 window.togglePersona = async k => {
@@ -816,6 +822,24 @@ window.eliminarPersona = async k => {
   await remove(ref(db, `${BASE}personas/${k}`));
   toast('Persona eliminada', p.nombre, 'info');
 };
+
+// Selector de varias áreas (casillas)
+function checksArea(id, seleccionadas) {
+  const sel = (seleccionadas || []).map(norm);
+  const opts = areasOrdenadas().map(([, v]) =>
+    `<label><input type="checkbox" value="${esc(v)}" ${sel.includes(norm(v)) ? 'checked' : ''} onchange="resumenChecks('${id}')"> ${esc(v)}</label>`).join('');
+  return `<details class="pp-multi" id="${id}"><summary class="pp-inp" id="${id}-sum">${esc(textoAreas(seleccionadas))}</summary>` +
+    `<div class="pp-multi-panel">${opts || '<span class="pp-muted" style="padding:6px 8px;display:block">Primero crea áreas</span>'}</div></details>`;
+}
+function textoAreas(lista) {
+  const l = (lista || []).filter(Boolean);
+  return !l.length ? 'Sin área' : l.length <= 2 ? l.join(', ') : `${l.length} áreas`;
+}
+function leerChecks(id) { return [...document.querySelectorAll(`#${id} input[type=checkbox]:checked`)].map(c => c.value); }
+window.resumenChecks = id => { const s = document.getElementById(id + '-sum'); if (s) s.textContent = textoAreas(leerChecks(id)); };
+document.addEventListener('click', e => {
+  document.querySelectorAll('details.pp-multi[open]').forEach(d => { if (!d.contains(e.target)) d.removeAttribute('open'); });
+});
 
 // Carga masiva: una persona por línea → Nombre ; RUT ; Área (también acepta columnas pegadas desde Excel)
 window.cargaMasiva = async () => {
@@ -833,10 +857,13 @@ window.cargaMasiva = async () => {
     const clave = limpiarRut(rut) || 'n:' + norm(nombre);
     if (vistos.has(clave)) { avisos.push(`Línea ${i + 1} (${nombre}): ya estaba registrada`); return; }
     vistos.add(clave);
-    let area = '';
-    if (a) { const m = Object.values(areasData).find(v => norm(v) === norm(a)); if (m) area = m; else avisos.push(`Línea ${i + 1} (${nombre}): el área "${a}" no existe, quedó sin área`); }
+    const areas = [];
+    a.split(/[,\/]/).map(x => x.trim()).filter(Boolean).forEach(x => {
+      const m = Object.values(areasData).find(v => norm(v) === norm(x));
+      if (m) { if (!areas.includes(m)) areas.push(m); } else avisos.push(`Línea ${i + 1} (${nombre}): el área "${x}" no existe, no se asignó`);
+    });
     const key = push(ref(db, BASE + 'personas')).key;
-    cambios[`personas/${key}`] = { nombre, rut, area, activo: true, creado: Date.now() };
+    cambios[`personas/${key}`] = { nombre, rut, areas, activo: true, creado: Date.now() };
     ok++;
   });
   if (ok) await update(baseRef(), cambios);
@@ -846,8 +873,8 @@ window.cargaMasiva = async () => {
 window.exportarPersonas = () => {
   const filas = Object.values(personasData).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
   if (!filas.length) { toast('Sin registros', 'No hay personas para exportar.', 'warn'); return; }
-  const headers = ['Nombre', 'RUT', 'Área', 'Estado'];
-  const rows = filas.map(p => [p.nombre, p.rut || '', p.area || '', p.activo === false ? 'Inactivo' : 'Activo']
+  const headers = ['Nombre', 'RUT', 'Áreas', 'Estado'];
+  const rows = filas.map(p => [p.nombre, p.rut || '', areasDe(p).join(' / '), p.activo === false ? 'Inactivo' : 'Activo']
     .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
   const csv = '﻿' + [headers.join(','), ...rows].join('\n');
   const a = document.createElement('a');

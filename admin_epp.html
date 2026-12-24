@@ -386,6 +386,33 @@ textarea.pp-inp{resize:vertical}
   </div>
 </div>
 
+<!-- Modal editar retiro -->
+<div class="overlay" id="retiro-overlay">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>Editar retiro</h2>
+      <button class="close-btn" onclick="cerrarEditarRetiro()" aria-label="Cerrar"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="form-group"><label>Fecha y hora *</label><input type="datetime-local" id="er-fecha"></div>
+        <div class="form-group"><label>Cantidad *</label><input type="number" id="er-cant" min="1" step="1"></div>
+        <div class="form-group full"><label>EPP retirado *</label><select id="er-epp"></select></div>
+        <div class="form-group"><label>Responsable *</label><input type="text" id="er-resp" list="er-personas" oninput="autoRutRetiro()" placeholder="Nombre de quien retiró"><datalist id="er-personas"></datalist></div>
+        <div class="form-group"><label>RUT</label><input type="text" id="er-rut" placeholder="Opcional"></div>
+        <div class="form-group full"><label>Área</label><select id="er-area"></select></div>
+        <div class="form-group full"><label>Observación</label><input type="text" id="er-obs" placeholder="Opcional"></div>
+        <div class="form-group full"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;color:var(--text)"><input type="checkbox" id="er-stock" checked style="margin-top:2px;width:auto"> <span>Ajustar el stock del inventario según el cambio de EPP o cantidad<br><span style="font-size:11px;color:var(--text3)">Por ejemplo, si bajas la cantidad de 5 a 3, se devuelven 2 unidades al stock.</span></span></label></div>
+      </div>
+      <p id="er-aviso" style="font-size:12px;color:var(--text3);margin-top:12px"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="cerrarEditarRetiro()">Cancelar</button>
+      <button class="btn btn-primary" onclick="guardarRetiro()">Guardar cambios</button>
+    </div>
+  </div>
+</div>
+
 <!-- Confirm -->
 <div class="overlay" id="confirm-overlay">
   <div class="confirm-box">
@@ -549,13 +576,13 @@ function renderLog() {
   if(!entries.length){tbody.innerHTML='';empty.style.display='';return;}
   empty.style.display='none';
   tbody.innerHTML=entries.map(r=>`<tr>
-    <td style="font-size:12px;white-space:nowrap">${r.fecha}</td>
+    <td style="font-size:12px;white-space:nowrap">${esc(r.fecha)}${r.editado?`<div style="font-size:10px;color:var(--text3)">editado</div>`:''}</td>
     <td>${esc(r.epp)}</td>
     <td style="font-weight:600;color:var(--red)">-${r.cantidad}</td>
     <td>${esc(r.responsable||'—')}${r.rut?`<div style="font-size:11px;color:var(--text3)">${esc(r.rut)}</div>`:''}</td>
     <td style="font-size:12px">${esc(r.area||'—')}</td>
     <td style="color:var(--text2);font-size:12px">${esc(r.obs||'—')}</td>
-    <td><button class="icon-btn del" onclick="eliminarRetiro('${r._k}')" title="Eliminar registro"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg></button></td>
+    <td style="white-space:nowrap"><button class="icon-btn" onclick="abrirEditarRetiro('${r._k}')" title="Editar retiro"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button><button class="icon-btn del" onclick="eliminarRetiro('${r._k}')" title="Eliminar registro"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg></button></td>
   </tr>`).join('');
 }
 window.exportarRetiros = () => {
@@ -1054,6 +1081,86 @@ window.cambiarPeriodo = () => {
 };
 window.renderDash = renderDash;
 onValue(ref(db, DASH_BASE + 'retiros'), snap => { dashRetiros = snap.val() || {}; renderDash(); });
+
+// ===== EDITAR UN RETIRO DEL HISTORIAL =====
+const RET_BASE = '';
+let retEditKey = null;
+const rNorm = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const keyDeEpp = nombre => (Object.entries(inventario).find(([, v]) => rNorm(v.nombre) === rNorm(nombre)) || [])[0] || null;
+const fmtFechaRetiro = d => d.toLocaleString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function tsRetiro(r) {
+  if (r.ts) return Number(r.ts);
+  const m = String(r.fecha || '').match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})(?:[,\s]+(\d{1,2}):(\d{2}))?/);
+  return m ? new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime() : Date.now();
+}
+window.abrirEditarRetiro = k => {
+  const r = logData[k]; if (!r) return;
+  retEditKey = k;
+  const d = new Date(tsRetiro(r)), p = n => String(n).padStart(2, '0');
+  document.getElementById('er-fecha').value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  document.getElementById('er-cant').value = r.cantidad || 1;
+  const nombres = Object.values(inventario).map(v => v.nombre).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es'));
+  if (r.epp && !nombres.some(n => rNorm(n) === rNorm(r.epp))) nombres.unshift(r.epp);
+  const selE = document.getElementById('er-epp'); selE.innerHTML = '';
+  nombres.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n + (keyDeEpp(n) ? '' : ' (ya no está en el inventario)'); selE.appendChild(o); });
+  selE.value = nombres.find(n => rNorm(n) === rNorm(r.epp)) || '';
+  document.getElementById('er-resp').value = r.responsable || '';
+  document.getElementById('er-rut').value = r.rut || '';
+  const dl = document.getElementById('er-personas'); dl.innerHTML = '';
+  Object.values(typeof personasData === 'object' ? personasData : {}).forEach(pp => { if (!pp.nombre) return; const o = document.createElement('option'); o.value = pp.nombre; if (pp.rut) o.label = pp.rut; dl.appendChild(o); });
+  const areas = Object.values(typeof areasData === 'object' ? areasData : {}).filter(Boolean).sort((a, b) => String(a).localeCompare(String(b), 'es'));
+  if (r.area && !areas.includes(r.area)) areas.unshift(r.area);
+  const selA = document.getElementById('er-area'); selA.innerHTML = '<option value="">Sin área</option>';
+  areas.forEach(a => { const o = document.createElement('option'); o.value = a; o.textContent = a; selA.appendChild(o); });
+  selA.value = r.area || '';
+  document.getElementById('er-obs').value = r.obs || '';
+  document.getElementById('er-stock').checked = true;
+  document.getElementById('er-aviso').textContent = r.editado ? `Última edición: ${fmtFechaRetiro(new Date(r.editado))}` : '';
+  document.getElementById('retiro-overlay').classList.add('open');
+};
+window.cerrarEditarRetiro = () => { document.getElementById('retiro-overlay').classList.remove('open'); retEditKey = null; };
+window.autoRutRetiro = () => {
+  const n = rNorm(document.getElementById('er-resp').value);
+  const pp = Object.values(typeof personasData === 'object' ? personasData : {}).find(x => rNorm(x.nombre) === n);
+  if (pp) document.getElementById('er-rut').value = pp.rut || '';
+};
+window.guardarRetiro = async () => {
+  const k = retEditKey, r = logData[k]; if (!k || !r) return;
+  const fv = document.getElementById('er-fecha').value;
+  const cant = parseInt(document.getElementById('er-cant').value, 10);
+  const epp = document.getElementById('er-epp').value;
+  const resp = document.getElementById('er-resp').value.trim().replace(/\s+/g, ' ');
+  if (!fv) { alert('Indica la fecha y hora del retiro.'); return; }
+  if (!cant || cant < 1) { alert('La cantidad debe ser al menos 1.'); return; }
+  if (!epp) { alert('Selecciona el EPP retirado.'); return; }
+  if (!resp) { alert('Indica el nombre de quien retiró.'); return; }
+  const [fd, fh] = fv.split('T'); const [y, m, d] = fd.split('-').map(Number); const [hh, mm] = (fh || '0:0').split(':').map(Number);
+  const fecha = new Date(y, m - 1, d, hh, mm);
+  const cambios = {};
+  cambios[`retiros/${k}`] = {
+    ...r, fecha: fmtFechaRetiro(fecha), ts: fecha.getTime(), cantidad: cant, epp,
+    responsable: resp, rut: document.getElementById('er-rut').value.trim(),
+    area: document.getElementById('er-area').value, obs: document.getElementById('er-obs').value.trim(), editado: Date.now()
+  };
+  const avisos = [];
+  if (document.getElementById('er-stock').checked) {
+    const ko = keyDeEpp(r.epp), kn = keyDeEpp(epp), oldQ = Number(r.cantidad) || 0;
+    const nuevoStock = {};
+    if (ko) nuevoStock[ko] = (Number(inventario[ko].stock) || 0) + oldQ; else if (oldQ) avisos.push(`"${r.epp}" ya no está en el inventario: no se devolvieron unidades.`);
+    if (kn) {
+      const base = nuevoStock[kn] ?? (Number(inventario[kn].stock) || 0);
+      if (base - cant < 0) { alert(`No hay stock suficiente de "${epp}": quedarían ${base - cant} unidades. Revisa la cantidad o desmarca el ajuste de stock.`); return; }
+      nuevoStock[kn] = base - cant;
+    }
+    Object.entries(nuevoStock).forEach(([ik, v]) => { if (v !== Number(inventario[ik].stock)) cambios[`inventario/${ik}/stock`] = v; });
+  }
+  const raiz = RET_BASE ? ref(db, RET_BASE.slice(0, -1)) : ref(db);
+  await update(raiz, cambios);
+  cerrarEditarRetiro();
+  toast('Retiro actualizado', avisos.join(' ') || epp, avisos.length ? 'warn' : 'ok');
+};
+document.getElementById('retiro-overlay').addEventListener('click', function (e) { if (e.target === this) cerrarEditarRetiro(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarEditarRetiro(); });
 </script>
 </body>
 </html>

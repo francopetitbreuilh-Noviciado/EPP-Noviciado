@@ -171,6 +171,11 @@ textarea.pp-inp{resize:vertical}
 .dash-row .v{font-weight:600;min-width:24px;text-align:right}
 .dash-leg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--text2);margin-bottom:10px}
 .dash-leg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.dash-ctrl{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.dash-rango{display:none;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--text3)}
+.dash-rango.on{display:flex}
+.dash-rango input{background:var(--surface2);border:.5px solid var(--border2);border-radius:var(--radius);padding:6px 8px;font-size:13px;color:var(--text);font-family:inherit;outline:none}
+.dash-rango-txt{font-size:11px;color:var(--text3);margin:-6px 0 12px}
 .dash-empty{font-size:12px;color:var(--text3);padding:6px 0}
 .dash-desg{grid-column:1/-1;display:flex;gap:12px;font-size:11px;color:var(--text3)}
 .dash-desg i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:3px}
@@ -257,14 +262,22 @@ textarea.pp-inp{resize:vertical}
   <section class="dash" id="dash-epp">
     <div class="dash-head">
       <div><h2 class="dash-title">Consumo de EPP por área</h2><p class="dash-sub">Unidades retiradas según el registro de retiros</p></div>
-      <select id="dash-periodo" class="dash-sel" onchange="renderDash()" aria-label="Período">
-        <option value="mes">Este mes</option>
-        <option value="30">Últimos 30 días</option>
-        <option value="90">Últimos 90 días</option>
-        <option value="anio">Este año</option>
-        <option value="todo">Todo el historial</option>
-      </select>
+      <div class="dash-ctrl">
+        <select id="dash-periodo" class="dash-sel" onchange="cambiarPeriodo()" aria-label="Período">
+          <option value="mes">Este mes</option>
+          <option value="30">Últimos 30 días</option>
+          <option value="90">Últimos 90 días</option>
+          <option value="anio">Este año</option>
+          <option value="todo">Todo el historial</option>
+          <option value="rango">Rango de fechas…</option>
+        </select>
+        <div class="dash-rango" id="dash-rango">
+          <label>Desde <input type="date" id="dash-desde" onchange="renderDash()"></label>
+          <label>Hasta <input type="date" id="dash-hasta" onchange="renderDash()"></label>
+        </div>
+      </div>
     </div>
+    <p class="dash-rango-txt" id="dash-rango-txt"></p>
     <div class="dash-grid" id="dash-grid"><p class="dash-empty">Cargando…</p></div>
   </section>
 
@@ -957,11 +970,24 @@ const ordenTalla = (a, b) => {
 function renderDash() {
   const grid = document.getElementById('dash-grid'); if (!grid) return;
   const per = document.getElementById('dash-periodo').value, ahora = new Date();
-  let desde = 0;
+  let desde = 0, hasta = Infinity;
   if (per === 'mes') desde = new Date(ahora.getFullYear(), ahora.getMonth(), 1).getTime();
   else if (per === 'anio') desde = new Date(ahora.getFullYear(), 0, 1).getTime();
   else if (per === '30' || per === '90') desde = ahora.getTime() - Number(per) * 86400000;
-  const rs = Object.values(dashRetiros).filter(r => per === 'todo' || dashTs(r) >= desde);
+  else if (per === 'rango') {
+    const dv = document.getElementById('dash-desde').value, hv = document.getElementById('dash-hasta').value;
+    if (dv) { const [y, m, d] = dv.split('-').map(Number); desde = new Date(y, m - 1, d).getTime(); }
+    if (hv) { const [y, m, d] = hv.split('-').map(Number); hasta = new Date(y, m - 1, d, 23, 59, 59, 999).getTime(); }
+    if (desde > hasta) { const t = desde; desde = hasta - 86399999; hasta = t + 86399999; }
+  }
+  const txt = document.getElementById('dash-rango-txt');
+  if (txt) {
+    const f = t => new Date(t).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    txt.textContent = per === 'todo' ? 'Todo el historial'
+      : per === 'rango' && !isFinite(hasta) && !desde ? 'Elige las fechas del rango'
+      : `Del ${desde ? f(desde) : 'inicio'} al ${isFinite(hasta) ? f(hasta) : f(ahora.getTime())}`;
+  }
+  const rs = Object.values(dashRetiros).filter(r => per === 'todo' || (dashTs(r) >= desde && dashTs(r) <= hasta));
   grid.innerHTML = DASH_GRUPOS.map(g => {
     const items = rs.filter(r => g.claves.some(c => dNorm(r.epp).includes(c)));
     const porArea = {}, tallas = new Set(), totTalla = {};
@@ -984,6 +1010,18 @@ function renderDash() {
     return `<div class="dash-card"><div class="dash-card-h"><span class="dash-card-t">${dEsc(g.titulo)}</span><span class="dash-total">${total}<small>un. · ${items.length} retiro${items.length !== 1 ? 's' : ''}</small></span></div>${leyenda}${filas}</div>`;
   }).join('');
 }
+window.cambiarPeriodo = () => {
+  const rango = document.getElementById('dash-periodo').value === 'rango';
+  document.getElementById('dash-rango').classList.toggle('on', rango);
+  if (rango) {
+    const d = document.getElementById('dash-desde'), h = document.getElementById('dash-hasta');
+    const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+    const hoy = new Date();
+    if (!h.value) h.value = iso(hoy);
+    if (!d.value) d.value = iso(new Date(hoy.getFullYear(), hoy.getMonth(), 1));
+  }
+  renderDash();
+};
 window.renderDash = renderDash;
 onValue(ref(db, DASH_BASE + 'retiros'), snap => { dashRetiros = snap.val() || {}; renderDash(); });
 </script>

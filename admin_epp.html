@@ -145,6 +145,37 @@ textarea.pp-inp{resize:vertical}
 .btn-xs{padding:5px 10px;font-size:12px}
 .pp-tools .pp-inp{width:auto}
 @media(max-width:720px){.pp-grid{grid-template-columns:1fr 1fr}.pp-head{display:none}}
+
+/* Dashboard consumo de EPP por área */
+.dash{background:var(--surface);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:18px 20px;margin-bottom:20px}
+.dash-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.dash-title{font-size:16px;font-weight:600;margin:0}
+.dash-sub{font-size:12px;color:var(--text3);margin-top:2px}
+.dash-sel{background:var(--surface2);border:.5px solid var(--border2);border-radius:var(--radius);padding:7px 10px;font-size:13px;color:var(--text);font-family:inherit;outline:none}
+.dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.dash-card{background:var(--surface2);border-radius:var(--radius);padding:14px}
+.dash-card-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px}
+.dash-card-t{font-size:13px;font-weight:600}
+.dash-total{font-size:22px;font-weight:600;line-height:1;white-space:nowrap}
+.dash-total small{font-size:11px;font-weight:400;color:var(--text3);margin-left:4px}
+.dash-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;align-items:center;font-size:12px;margin-bottom:8px}
+.dash-row .a{color:var(--text2);line-height:1.3}
+.dash-row .dash-track{grid-column:1/-1}
+.dash-track{height:10px;background:var(--border);border-radius:5px;overflow:hidden}
+.dash-bar{height:100%;display:flex;border-radius:5px;overflow:hidden}
+.dash-seg{height:100%}
+.dash-row .v{font-weight:600;min-width:24px;text-align:right}
+.dash-leg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--text2);margin-bottom:10px}
+.dash-leg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.dash-empty{font-size:12px;color:var(--text3);padding:6px 0}
+.dash-desg{grid-column:1/-1;display:flex;gap:12px;font-size:11px;color:var(--text3)}
+.dash-desg i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:3px}
+.dash-desg strong{color:var(--text2);font-weight:600}
+.dash-tallas{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:6px;margin-bottom:12px}
+.dash-talla{background:var(--surface);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
+.dash-talla span{font-size:11px;color:var(--text2)}
+.dash-talla i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.dash-talla strong{font-size:17px;font-weight:600;line-height:1.1}
 </style>
 </head>
 <body>
@@ -217,6 +248,20 @@ textarea.pp-inp{resize:vertical}
   </div>
 
   <div class="panel" id="panel-log">
+  <section class="dash" id="dash-epp">
+    <div class="dash-head">
+      <div><h2 class="dash-title">Consumo de EPP por área</h2><p class="dash-sub">Unidades retiradas según el registro de retiros</p></div>
+      <select id="dash-periodo" class="dash-sel" onchange="renderDash()" aria-label="Período">
+        <option value="mes">Este mes</option>
+        <option value="30">Últimos 30 días</option>
+        <option value="90">Últimos 90 días</option>
+        <option value="anio">Este año</option>
+        <option value="todo">Todo el historial</option>
+      </select>
+    </div>
+    <div class="dash-grid" id="dash-grid"><p class="dash-empty">Cargando…</p></div>
+  </section>
+
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
       <p style="font-size:13px;color:var(--text2)">Historial de retiros registrados por operaciones.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -901,6 +946,76 @@ window.toast = (title,msg,type='info') => {
 document.getElementById('modal').addEventListener('click',function(e){if(e.target===this)closeModal();});
 document.getElementById('confirm-overlay').addEventListener('click',function(e){if(e.target===this)closeConfirm();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeConfirm();}});
+
+// ===== DASHBOARD: CONSUMO DE EPP POR ÁREA =====
+// Para agregar o cambiar EPP del panel, edita esta lista (las palabras se buscan en el nombre del EPP, sin tildes ni mayúsculas).
+const DASH_GRUPOS = [
+  { titulo: 'Guantes multiflex (Nylon/PU)', claves: ['nylon', 'multiflex'], tallas: ['S', 'M', 'L'] },
+  { titulo: 'Cortantes de seguridad', claves: ['cortante'] },
+  { titulo: 'Zapatos de seguridad', claves: ['zapato', 'calzado'] },
+  { titulo: 'Cascos', claves: ['casco'] },
+];
+const DASH_BASE = '';
+const DASH_COLORES = ['#0C447C', '#378ADD', '#85B7EB', '#1D9E75', '#BA7517', '#888780'];
+let dashRetiros = {};
+const dNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const dEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function dashTalla(nombre) {
+  const n = String(nombre || '');
+  const pal = { SMALL: 'S', CHICA: 'S', CHICO: 'S', PEQUENA: 'S', PEQUENO: 'S', MEDIUM: 'M', MEDIANA: 'M', MEDIANO: 'M', LARGE: 'L', GRANDE: 'L' };
+  const w = dNorm(n).toUpperCase().match(/\b(SMALL|CHICA|CHICO|PEQUENA|PEQUENO|MEDIUM|MEDIANA|MEDIANO|LARGE|GRANDE)\b/);
+  if (w) return pal[w[1]];
+  let m = n.match(/talla\s*[:#-]?\s*([a-z0-9.,\/]+)/i);
+  if (m) return m[1].toUpperCase();
+  m = n.match(/(?:^|[\s(\-])(XXL|XL|XS|S|M|L|\d{1,2}(?:[.,]5)?)\)?\s*$/i);
+  return m ? m[1].toUpperCase() : 'Sin talla';
+}
+function dashTs(r) {
+  if (r.ts) return Number(r.ts);
+  const m = String(r.fecha || '').match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+  return m ? new Date(+m[3], +m[2] - 1, +m[1]).getTime() : 0;
+}
+const ordenTalla = (a, b) => {
+  const orden = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+  if (a === 'Sin talla') return 1; if (b === 'Sin talla') return -1;
+  const na = parseFloat(a.replace(',', '.')), nb = parseFloat(b.replace(',', '.'));
+  if (!isNaN(na) && !isNaN(nb)) return na - nb;
+  const ia = orden.indexOf(a), ib = orden.indexOf(b);
+  if (ia >= 0 && ib >= 0) return ia - ib;
+  return a.localeCompare(b, 'es');
+};
+function renderDash() {
+  const grid = document.getElementById('dash-grid'); if (!grid) return;
+  const per = document.getElementById('dash-periodo').value, ahora = new Date();
+  let desde = 0;
+  if (per === 'mes') desde = new Date(ahora.getFullYear(), ahora.getMonth(), 1).getTime();
+  else if (per === 'anio') desde = new Date(ahora.getFullYear(), 0, 1).getTime();
+  else if (per === '30' || per === '90') desde = ahora.getTime() - Number(per) * 86400000;
+  const rs = Object.values(dashRetiros).filter(r => per === 'todo' || dashTs(r) >= desde);
+  grid.innerHTML = DASH_GRUPOS.map(g => {
+    const items = rs.filter(r => g.claves.some(c => dNorm(r.epp).includes(c)));
+    const porArea = {}, tallas = new Set(), totTalla = {};
+    items.forEach(r => {
+      const a = r.area || 'Sin área', q = Number(r.cantidad) || 0, t = g.tallas ? dashTalla(r.epp) : '_';
+      tallas.add(t); totTalla[t] = (totTalla[t] || 0) + q;
+      porArea[a] = porArea[a] || { total: 0, t: {} };
+      porArea[a].total += q; porArea[a].t[t] = (porArea[a].t[t] || 0) + q;
+    });
+    const areas = Object.entries(porArea).sort((a, b) => b[1].total - a[1].total);
+    const total = areas.reduce((s, [, v]) => s + v.total, 0), max = areas.length ? areas[0][1].total : 0;
+    const fijas = Array.isArray(g.tallas) ? g.tallas : [];
+    const lt = [...new Set([...fijas, ...[...tallas].sort(ordenTalla)])];
+    const color = t => g.tallas ? DASH_COLORES[lt.indexOf(t) % DASH_COLORES.length] : DASH_COLORES[1];
+    const leyenda = g.tallas && lt.length ? `<div class="dash-tallas">${lt.map(t => `<div class="dash-talla"><span><i style="background:${color(t)}"></i>${t === 'Sin talla' ? t : 'Talla ' + dEsc(t)}</span><strong>${totTalla[t] || 0}</strong></div>`).join('')}</div>` : '';
+    const filas = areas.length ? areas.map(([a, v]) => {
+      const segs = lt.filter(t => v.t[t]).map(t => `<div class="dash-seg" style="width:${v.t[t] / v.total * 100}%;background:${color(t)}" title="${g.tallas ? dEsc(t === 'Sin talla' ? t : 'Talla ' + t) + ': ' : ''}${v.t[t]}"></div>`).join('');
+      return `<div class="dash-row"><span class="a">${dEsc(a)}</span><span class="v">${v.total}</span><div class="dash-track"><div class="dash-bar" style="width:${max ? v.total / max * 100 : 0}%">${segs}</div></div>${g.tallas ? `<div class="dash-desg">${lt.filter(t => fijas.includes(t) || v.t[t]).map(t => `<span><i style="background:${color(t)}"></i>${dEsc(t)} <strong>${v.t[t] || 0}</strong></span>`).join('')}</div>` : ''}</div>`;
+    }).join('') : '<p class="dash-empty">Sin retiros en este período.</p>';
+    return `<div class="dash-card"><div class="dash-card-h"><span class="dash-card-t">${dEsc(g.titulo)}</span><span class="dash-total">${total}<small>un. · ${items.length} retiro${items.length !== 1 ? 's' : ''}</small></span></div>${leyenda}${filas}</div>`;
+  }).join('');
+}
+window.renderDash = renderDash;
+onValue(ref(db, DASH_BASE + 'retiros'), snap => { dashRetiros = snap.val() || {}; renderDash(); });
 </script>
 </body>
 </html>
